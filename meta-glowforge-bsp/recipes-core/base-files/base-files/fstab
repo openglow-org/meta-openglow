@@ -8,12 +8,16 @@
 # eMMC's; the boot step forgefirm-data (the forgefirm layer) mounts it,
 # not this file. The dev image appends the two factory slots, read-only
 # under /factory/img1 and /factory/img2 (forgefirm-image-dev.bb); the
-# release image mounts no factory slot. Facts: docs.forgefirm.org,
+# release image mounts no factory slot. The two tmpfs mounts are capped,
+# so filling /tmp (world-writable, under /var/volatile) or /run cannot
+# take more than that from the machine's memory: the largest file a daemon
+# stages there is a posted job (16 MiB, /run). /data and /var/volatile
+# honor no set-uid bit and no device node. Facts: docs.forgefirm.org,
 # technical/forgefirm/image-and-bsp.
 /dev/root            /                    auto       ro                    1  0
 proc                 /proc                proc       defaults              0  0
 devpts               /dev/pts             devpts     mode=0620,ptmxmode=0666,gid=5 0  0
-tmpfs                /run                 tmpfs      mode=0755,nodev,nosuid,strictatime 0  0
-tmpfs                /var/volatile        tmpfs      defaults              0  0
-/dev/mmcblk2p3       /data                auto       defaults              0  0
+tmpfs                /run                 tmpfs      mode=0755,nodev,nosuid,strictatime,size=32m 0  0
+tmpfs                /var/volatile        tmpfs      nodev,nosuid,size=64m 0  0
+/dev/mmcblk2p3       /data                auto       nodev,nosuid          0  0
 pstore               /sys/fs/pstore       pstore     defaults              0  0

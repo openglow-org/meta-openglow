@@ -15,6 +15,14 @@ iface wlan0 inet dhcp
 	# wireless_mode/wireless_essid directives are dropped.
 	wpa-driver nl80211
 	wpa-conf /data/etc/wpa_supplicant.conf
+	# A pre-up command that fails stops ifup and leaves the machine off the
+	# network, so neither of the two below can fail. The supplicant file
+	# holds the network's passphrase: root's alone, whatever mode it was
+	# written with. wlan0 exists before sysctl.conf is applied and keeps the
+	# redirect values it was made with, so it refuses ICMP redirects here,
+	# IPv4 and IPv6.
+	pre-up chmod 0600 /data/etc/wpa_supplicant.conf 2>/dev/null || true
+	pre-up sysctl -q -w net.ipv4.conf.wlan0.accept_redirects=0 net.ipv6.conf.wlan0.accept_redirects=0 || true
 	# The DHCP request carries the machine's own name (option 12), so a
 	# server with dynamic DNS publishes it. forgefirm-hostname sets the
 	# name earlier in the boot; ifupdown runs each command through the
