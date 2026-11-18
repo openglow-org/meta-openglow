@@ -92,6 +92,15 @@ void sdma_event_disable(struct sdma_channel *sdmac, unsigned int event);
 int  sdma_set_channel_priority(struct sdma_channel *sdmac, unsigned int priority);
 void sdma_set_channel_interrupt_callback(struct sdma_channel *sdmac,
 		dma_async_tx_callback int_cb, void *cb_param);
+/*
+ * The channel-0 transfers below (script, data memory and partial context)
+ * answer 0 once channel 0 has run the caller's own descriptor, -ENOMEM or
+ * -EINVAL without starting channel 0, and -ETIMEDOUT when channel 0 did
+ * not finish within 500 us: that transfer is not stopped and may still
+ * land, so what it moved is unknown. After a timeout, a transfer that
+ * finds channel 0 still started answers -EIO and moves nothing; the first
+ * one that finds it stopped runs normally.
+ */
 int  sdma_load_script(struct sdma_engine *sdma, void *buf, int size, u32 address);
 int  sdma_load_partial_context(struct sdma_channel *sdmac,
 		struct sdma_context_data *context, u32 byte_offset, u32 num_bytes);

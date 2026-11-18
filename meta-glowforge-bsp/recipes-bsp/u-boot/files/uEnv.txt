@@ -1,1 +1,1 @@
-mmcargs=setenv bootargs console=ttymxc0,115200 rootwait board=glowforge root=${mmcroot} rootfstype=ext4 panic=10
+mmcargs=setenv bootargs console=ttymxc0,115200 rootwait board=glowforge root=${mmcroot} rootfstype=ext4 panic=10 watchdog_thresh=2 imx2_wdt.timeout=40

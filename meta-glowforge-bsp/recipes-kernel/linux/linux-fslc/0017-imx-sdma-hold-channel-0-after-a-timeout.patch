@@ -1,0 +1,194 @@
+imx-sdma: hold channel 0 after a timed-out transfer until it reads stopped
+
+sdma_run_channel0() polls STATSTOP for 500 us and answers -ETIMEDOUT,
+but nothing stops the transfer: it can still finish. The next transfer
+rewrites the one descriptor (bd0) and, for the glowforge helpers, the
+one bounce page, and starts channel 0 again; channel 0 then runs the new
+descriptor, finishes the old one with the new data, or reads a
+half-written descriptor, and either way bit 0 clears and the new call
+answers 0 whether or not its own transfer ran. glowforge.ko trusts that
+0: a ring clear that answers 0 without landing leaves the engine on its
+old head and tail.
+
+A timeout now marks channel 0. A marked channel is read before the
+descriptor is touched, by every channel-0 user (sdma_load_script,
+sdma_load_context, the glowforge datamem helpers): STATSTOP bit 0 clear
+means the late transfer is over, the mark goes and the transfer runs;
+bit 0 set refuses the transfer with -EIO. The glowforge helpers, which
+own the bounce page, keep it after their own timeout for up to about
+20 ms, polling until channel 0 reads stopped, so a late landing is over
+before another helper fills the page; they still answer -ETIMEDOUT,
+since whether the transfer landed is not known. A write helper fills
+the page only after the check, under channel_0_lock. The mark lives in
+this built-in driver, so no module reload clears it; it goes the moment
+channel 0 is seen stopped, so a channel that finishes late is usable
+again without a reboot.
+
+Upstream-Status: Inappropriate [embedded specific]
+Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
+
+--- a/drivers/dma/imx-sdma.c
++++ b/drivers/dma/imx-sdma.c
+@@ -540,6 +540,9 @@ struct sdma_engine {
+ 	struct clk			*clk_ipg;
+ 	struct clk			*clk_ahb;
+ 	spinlock_t			channel_0_lock;
++	/* A channel-0 transfer timed out and channel 0 has not yet been
++	 * seen stopped (sdma_channel0_ready). Under channel_0_lock. */
++	bool				ch0_wedged;
+ 	u32				script_number;
+ 	struct sdma_script_start_addrs	*script_addrs;
+ 	const struct sdma_driver_data	*drvdata;
+@@ -763,8 +766,10 @@ static int sdma_run_channel0(struct sdma_engine *sdma)
+
+ 	ret = readl_relaxed_poll_timeout_atomic(sdma->regs + SDMA_H_STATSTOP,
+ 						reg, !(reg & 1), 1, 500);
+-	if (ret)
++	if (ret) {
+ 		dev_err(sdma->dev, "Timeout waiting for CH0 ready\n");
++		sdma->ch0_wedged = true;
++	}
+
+ 	/* Set bits of CONFIG register with dynamic context switching */
+ 	reg = readl(sdma->regs + SDMA_H_CONFIG);
+@@ -776,6 +781,26 @@ static int sdma_run_channel0(struct sdma_engine *sdma)
+ 	return ret;
+ }
+
++/*
++ * A channel-0 transfer that timed out is still started: it may finish
++ * later, and the descriptor it runs from (and the buffer it moves) is the
++ * one the next transfer writes, so the next transfer's success could be
++ * the late one's. Once a timeout has marked channel 0, a transfer reads
++ * STATSTOP before it touches the descriptor: bit 0 clear means the late
++ * transfer is over and channel 0 is ready again; bit 0 set refuses the
++ * transfer with -EIO. Called with channel_0_lock held, before bd0 is
++ * written.
++ */
++static int sdma_channel0_ready(struct sdma_engine *sdma)
++{
++	if (!sdma->ch0_wedged)
++		return 0;
++	if (is_sdma_channel_enabled(sdma, 0))
++		return -EIO;
++	sdma->ch0_wedged = false;
++	return 0;
++}
++
+ int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
+ 		u32 address)
+ {
+@@ -791,6 +816,13 @@ int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
+
+ 	spin_lock_irqsave(&sdma->channel_0_lock, flags);
+
++	ret = sdma_channel0_ready(sdma);
++	if (ret) {
++		spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
++		dma_free_coherent(sdma->dev, size, buf_virt, buf_phys);
++		return ret;
++	}
++
+ 	bd0->mode.command = C0_SETPM;
+ 	bd0->mode.status = BD_DONE | BD_WRAP | BD_EXTD;
+ 	bd0->mode.count = size / 2;
+@@ -1151,6 +1183,12 @@ static int sdma_load_context(struct sdma_channel *sdmac)
+
+ 	spin_lock_irqsave(&sdma->channel_0_lock, flags);
+
++	ret = sdma_channel0_ready(sdma);
++	if (ret) {
++		spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
++		return ret;
++	}
++
+ 	memset(context, 0, sizeof(*context));
+ 	context->channel_state.pc = load_address;
+
+@@ -2512,6 +2550,34 @@ static int sdma_gf_bounce_get(struct sdma_engine *sdma, int size)
+ 	return sdma_gf_bounce_virt ? 0 : -ENOMEM;
+ }
+
++/*
++ * After a timeout the transfer may still land, through the bounce page.
++ * Its caller keeps the page for a bound, polling until channel 0 reads
++ * stopped, so that a late landing is over before another glowforge
++ * transfer touches the page or the descriptor; a channel that stops
++ * within the bound is ready again. The caller still answers -ETIMEDOUT:
++ * whether its transfer landed is not known. A channel still started after
++ * the bound stays marked, and every channel-0 transfer answers -EIO until
++ * one finds it stopped (sdma_channel0_ready). Must be called with
++ * sdma_gf_bounce_mutex held; sleeps.
++ */
++#define SDMA_GF_SETTLE_POLLS	20
++#define SDMA_GF_SETTLE_US	1000
++
++static void sdma_gf_settle(struct sdma_engine *sdma)
++{
++	unsigned long flags;
++	bool wedged = true;
++	int i;
++
++	for (i = 0; i < SDMA_GF_SETTLE_POLLS && wedged; i++) {
++		usleep_range(SDMA_GF_SETTLE_US, SDMA_GF_SETTLE_US + 200);
++		spin_lock_irqsave(&sdma->channel_0_lock, flags);
++		wedged = sdma_channel0_ready(sdma) != 0;
++		spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
++	}
++}
++
+ u32 sdma_channel_context_base(int ch)
+ {
+ 	return 2048 + (sizeof(struct sdma_context_data) / 4) * ch;
+@@ -2566,10 +2632,18 @@ int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+ 		mutex_unlock(&sdma_gf_bounce_mutex);
+ 		return ret;
+ 	}
+-	memcpy(sdma_gf_bounce_virt, buf, size);
+
+ 	spin_lock_irqsave(&sdma->channel_0_lock, flags);
+
++	/* The page is filled only once channel 0 is known to be stopped. */
++	ret = sdma_channel0_ready(sdma);
++	if (ret) {
++		spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
++		mutex_unlock(&sdma_gf_bounce_mutex);
++		return ret;
++	}
++	memcpy(sdma_gf_bounce_virt, buf, size);
++
+ 	bd0->mode.command = C0_SETDM;
+ 	bd0->mode.status = BD_DONE | BD_INTR | BD_WRAP | BD_EXTD;
+ 	bd0->mode.count = size / 4;
+@@ -2579,6 +2653,8 @@ int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+ 	ret = sdma_run_channel0(sdma);
+
+ 	spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
++	if (ret)
++		sdma_gf_settle(sdma);
+ 	mutex_unlock(&sdma_gf_bounce_mutex);
+
+ 	return ret;
+@@ -2600,6 +2676,13 @@ int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+
+ 	spin_lock_irqsave(&sdma->channel_0_lock, flags);
+
++	ret = sdma_channel0_ready(sdma);
++	if (ret) {
++		spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
++		mutex_unlock(&sdma_gf_bounce_mutex);
++		return ret;
++	}
++
+ 	bd0->mode.command = C0_GETDM;
+ 	bd0->mode.status = BD_DONE | BD_INTR | BD_WRAP | BD_EXTD;
+ 	bd0->mode.count = size / 4;
+@@ -2612,6 +2695,8 @@ int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+
+ 	if (!ret)
+ 		memcpy(buf, sdma_gf_bounce_virt, size);
++	else
++		sdma_gf_settle(sdma);
+ 	mutex_unlock(&sdma_gf_bounce_mutex);
+
+ 	return ret;
