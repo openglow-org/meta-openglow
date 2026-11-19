@@ -36,19 +36,22 @@
 	chosen {
 		/*
 		 * Fallback only: U-Boot always overwrites bootargs from its
-		 * environment (mmcargs carries the real root=). No root= here -
-		 * a boot that ever fell through to this would stop at a visible
-		 * rootfs panic instead of silently booting a hardcoded slot -
-		 * and no quiet: the recovery ladder ends at the serial console,
-		 * which must show the early boot output.
+		 * environment (mmcargs carries the real root=). No root= here:
+		 * a boot that ever fell through to this panics for want of a
+		 * root and reboots every 10 s into the same slot (PANIC_TIMEOUT)
+		 * instead of silently booting a hardcoded slot; the way out is
+		 * the button-hold recovery. And no quiet: the recovery ladder
+		 * ends at the serial console, which must show the early boot
+		 * output.
 		 */
 		bootargs = "console=ttymxc0,115200";
 	};
 
 	/*
 	 * Memory reserved for DMA: a dedicated pool for the cnc SDMA pulse ring
-	 * plus the default CMA for camera/IPU/VPU capture buffers - 96 MiB total
-	 * on the 512 MB SOM, leaving ~454 MiB to Linux.
+	 * plus the default CMA for camera/IPU/VPU capture buffers, 96 MiB in all
+	 * on the 512 MB SOM; only the 32 MiB no-map pool leaves the kernel's
+	 * memory, the CMA is reusable and counts in MemTotal.
 	 */
 	reserved-memory {
 		#address-cells = <1>;
@@ -180,8 +183,8 @@
 		};
 	};
 
-	/* switches */
-	switches {
+	/* switches (the cnc node's interlock-switches names this node) */
+	switches: switches {
 		compatible = "gpio-keys";
 		pinctrl-names = "default";
 		pinctrl-0 = <&pinctrl_switches>;
@@ -277,6 +280,11 @@
 		button-latch-gpio  = <&gpio1 3 0>;
 		laser-pgood-gpio   = <&gpio4 21 0>;
 		interlock-latch-reset-gpio = <&gpio4 5 0>;
+		/* The switch device whose interlock reading drives
+		 * INTERLOCK_LATCH_RESET: glowforge.ko attaches the input device
+		 * whose parent is this node and no other. Without it the latch
+		 * stays set and the laser cannot fire. */
+		interlock-switches = <&switches>;
 		charge-pump-alive-gpio = <&gpio1 8 0>;
 		x-mode1-gpio       = <&gpio3 1 0>;
 		y1-enable-gpio     = <&gpio3 2 0>;
@@ -310,8 +318,9 @@
 		 * sdma-imx6q.bin RAM firmware (v3.6: halfwords 6144-7520) overlaps;
 		 * whichever loaded last would silently corrupt the other. SDMA RAM
 		 * spans halfwords 4096-8191 (8 KB; IMX6SDLRM SDMA memory map: RAM =
-		 * words 0x0800-0x0FFF), so the script at 7680-7819 clears that
-		 * firmware with 372 halfwords of RAM headroom left above it, and
+		 * words 0x0800-0x0FFF), so the pulse script, from halfword 7680
+		 * with 512 halfwords of RAM to the end (its size is in the
+		 * module's assembled sdma.asm.h), clears that firmware, and
 		 * glowforge.ko verifies/reloads the script before every run. The
 		 * engine runs its ROM scripts by design: the built-in imx-sdma probes
 		 * before the rootfs is mounted, every SDMA client on this board uses
@@ -599,10 +608,25 @@
 	pinctrl-0 = <&pinctrl_hog>;
 
 	glowforge {
+		/*
+		 * The hog applies when the pin controller probes, early in the
+		 * kernel's boot. The loop heater's and the TEC's gates are here,
+		 * pulled down, so from then to glowforge.ko's probe (which drives
+		 * both low and owns them from there; the i.MX pin controller is
+		 * not strict, so a GPIO request on a hogged pad is taken) they
+		 * rest low on the pad's own pull as well as on the board's. From
+		 * a reset to this point the pads have their reset value (a 100k
+		 * pull-up) and U-Boot leaves them alone: that span is the one
+		 * remaining reliance on the board's pull-downs, which on the
+		 * bench reference hold both gates low against the pad's pull-up.
+		 * A pad sits in one group only, so pinctrl_thermal names neither.
+		 */
 		pinctrl_hog: hog {
 			fsl,pins = <
 				MX6QDL_PAD_CSI0_DAT8__GPIO5_IO26  WEAK_PULLDOWN /* WL_EN */
 				MX6QDL_PAD_CSI0_DAT18__GPIO6_IO04 WEAK_PULLDOWN /* WL_IRQ */
+				MX6QDL_PAD_NANDF_RB0__GPIO6_IO10  (WEAK_PULLDOWN | MUX_MODE_SION)	/* TEC_ON, SION enabled */
+				MX6QDL_PAD_SD4_CMD__GPIO7_IO09    (WEAK_PULLDOWN | MUX_MODE_SION)	/* WATER_HEATER_ON, SION enabled */
 			>;
 		};
 
@@ -633,8 +657,8 @@
 				MX6QDL_PAD_EIM_A16__GPIO2_IO22   WEAK_PULLUP	/* X_STEP */
 				MX6QDL_PAD_EIM_EB0__GPIO2_IO28   WEAK_PULLUP	/* Y2_DIR */
 				MX6QDL_PAD_EIM_EB1__GPIO2_IO29   WEAK_PULLUP	/* Y2_STEP */
-				MX6QDL_PAD_EIM_EB2__GPIO2_IO30   (WEAK_PULLUP | MUX_MODE_SION)	/* LASER_ENABLE, SION enabled */
-				MX6QDL_PAD_EIM_EB3__GPIO2_IO31   WEAK_PULLUP	/* LASER_ON_HEAD */
+				MX6QDL_PAD_EIM_EB2__GPIO2_IO30   (WEAK_PULLDOWN | MUX_MODE_SION)	/* LASER_ENABLE (FIRE), SION enabled; pulled down: FIRE parked high-impedance rests low on the pad's own pull */
+				MX6QDL_PAD_EIM_EB3__GPIO2_IO31   WEAK_PULLDOWN	/* LASER_ON_HEAD; pulled down: unrequested (a probe that fails first) it reads laser off at the head */
 				MX6QDL_PAD_EIM_DA1__GPIO3_IO01   (WEAK_PULLUP | MUX_MODE_SION)	/* X_MODE1, SION enabled */
 				MX6QDL_PAD_EIM_DA2__GPIO3_IO02   WEAK_PULLUP	/* Y1_ENBL */
 				MX6QDL_PAD_EIM_DA3__GPIO3_IO03   (WEAK_PULLUP | MUX_MODE_SION)	/* X_MODE2, SION enabled */
@@ -663,8 +687,8 @@
 				/* laser-safety-chain readback inputs */
 				MX6QDL_PAD_GPIO_3__GPIO1_IO03     WEAK_PULLUP	/* BUTTON_LATCH */
 				MX6QDL_PAD_GPIO_5__GPIO1_IO05     WEAK_PULLUP	/* LASER_ON */
-				MX6QDL_PAD_GPIO_19__GPIO4_IO05    (PAD_CTL_HYS | PAD_CTL_SPEED_MED | PAD_CTL_DSE_40ohm | MUX_MODE_SION)	/* INTERLOCK_LATCH_RESET, no pull, SION */
-				MX6QDL_PAD_DISP0_DAT0__GPIO4_IO21 (PAD_CTL_HYS | PAD_CTL_SPEED_MED | PAD_CTL_DSE_40ohm)	/* LASER_PGOOD, no pull */
+				MX6QDL_PAD_GPIO_19__GPIO4_IO05    (WEAK_PULLUP | MUX_MODE_SION)	/* INTERLOCK_LATCH_RESET, SION; pulled up: unrequested it rests at its safe level, the latch set */
+				MX6QDL_PAD_DISP0_DAT0__GPIO4_IO21 WEAK_PULLDOWN	/* LASER_PGOOD; pulled down: with the supply's line absent it reads not good */
 				MX6QDL_PAD_GPIO_8__GPIO1_IO08     (PAD_CTL_HYS | PAD_CTL_SPEED_MED | PAD_CTL_DSE_40ohm)	/* !CP_WD_ALIVE (inverted one-shot Q), no pull */
 			>;
 		};
@@ -673,9 +697,8 @@
 			fsl,pins = <
 				MX6QDL_PAD_DI0_PIN4__GPIO4_IO20    WEAK_PULLUP	/* FAN_TACH_INTAKE1 */
 				MX6QDL_PAD_DISP0_DAT2__GPIO4_IO23  WEAK_PULLUP	/* FAN_TACH_INTAKE2 */
-				MX6QDL_PAD_NANDF_ALE__GPIO6_IO08   (WEAK_PULLUP | MUX_MODE_SION)	/* WATER_ON, SION enabled */
-				MX6QDL_PAD_NANDF_RB0__GPIO6_IO10   (WEAK_PULLUP | MUX_MODE_SION)	/* TEC_ON, SION enabled */
-				MX6QDL_PAD_SD4_CMD__GPIO7_IO09     (WEAK_PULLUP | MUX_MODE_SION)	/* WATER_HEATER_ON, SION enabled */
+				MX6QDL_PAD_NANDF_ALE__GPIO6_IO08   (WEAK_PULLDOWN | MUX_MODE_SION)	/* WATER_ON, SION enabled; pulled down, as the heater's and the TEC's pads */
+				/* TEC_ON and WATER_HEATER_ON are the hog's (pinctrl_hog). */
 				MX6QDL_PAD_SD4_DAT0__GPIO2_IO08    WEAK_PULLUP	/* FAN_TACH_EXHAUST */
 			>;
 		};
