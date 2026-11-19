@@ -21,7 +21,3 @@ fragment and the reserved memory pool are on
 [AGENTS.md](AGENTS.md) carries the rules for this repository and for the
 project: safety ordering, proof before done, the push order, and the writing
 rules. They apply to human contributors too.
-
-This project is for experimental purposes only. Glowforge is a trademark of
-Glowforge, Inc.; this project is not affiliated with, authorized by, or
-endorsed by Glowforge, Inc.

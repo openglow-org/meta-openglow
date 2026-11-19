@@ -63,3 +63,29 @@ SRC_URI:append:glowforge = " \
 SRC_URI:append:glowforge = "${@' file://glowforge-debug.cfg' if d.getVar('FORGEFIRM_KERNEL_DEBUG') == '1' else ''}"
 
 # (KERNEL_DEVICETREE = nxp/imx/glowforge.dtb is set in conf/machine/glowforge.conf.)
+
+# Every CONFIG_ line of the configuration fragments in SRC_URI must be in the
+# built .config as written, a "# CONFIG_X is not set" line included: a line
+# that did not land fails the build. kernel-yocto's own audit only warns at
+# KCONF_AUDIT_LEVEL 1, and its error level also fails on the
+# defconfig's own invalid symbols, so the check is this one.
+python do_kernel_configcheck:append:glowforge() {
+    import re
+    line_re = re.compile(r'^(CONFIG_[A-Za-z0-9_]+=.*|# CONFIG_[A-Za-z0-9_]+ is not set)$')
+    with open(os.path.join(d.getVar('B'), '.config')) as f:
+        built = set(l.rstrip('\n') for l in f)
+    missed = []
+    for url in (d.getVar('SRC_URI') or '').split():
+        if not url.startswith('file://'):
+            continue
+        name = bb.fetch2.decodeurl(url)[2]
+        if not name.endswith('.cfg'):
+            continue
+        with open(os.path.join(d.getVar('WORKDIR'), name)) as f:
+            for n, l in enumerate(f, 1):
+                l = l.rstrip('\n')
+                if line_re.match(l) and l not in built:
+                    missed.append('%s:%d: %s' % (name, n, l))
+    if missed:
+        bb.fatal('[kernel config]: fragment lines that did not land in .config:\n' + '\n'.join(missed))
+}

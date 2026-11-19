@@ -1,9 +1,8 @@
 inherit setuptools3
 require python-gfutilities.inc
 
-# Fetched from git rather than the PyPI 0.9.1 sdist: the deadman/failsafe
-# handling on master has no PyPI release yet. Pin deliberately, like the
-# other project repos.
+# Fetched from the project's repository at the pinned revision, like the
+# other components, not from a PyPI release. Pin deliberately.
 SRC_URI = "git://github.com/openglow-org/Glowforge-Utilities.git;protocol=https;branch=next"
 # SRCREV and PV live in the pin file (ForgeFIRM image manifest: *-pin.inc is
 # left out of the layer content hash, the component entry identifies the

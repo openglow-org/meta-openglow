@@ -20,7 +20,9 @@ RAW10 modes of these two resolutions already use, and make the sample depth a
 mode property so the pixel rate, h/vblank and exposure ranges derived from it
 follow the mode rather than a fixed 10. set_format and enum_frame_size pair a
 code with a mode only when their depths agree, so a RAW8 request cannot
-misdescribe a RAW10 mode or the other way round.
+misdescribe a RAW10 mode or the other way round. enum_frame_size counts, for
+each code, only the sizes read at that code's depth, so every code's sizes
+enumerate from index 0.
 
 At 180 Mpx/s the new modes run 15.0 fps and 30.9 fps.
 
@@ -32,6 +34,11 @@ divider chain (0x0302=0x1e, 0x0303=0x03, 0x030f=0x07, 0x0312=0x05, and
 it; that is a self-consistent alternative rather than a correction, and it is
 recorded here because it is the configuration to fall back to if the D-PHY
 does not lock at 720 Mbps/lane on real hardware.
+
+Open before this goes upstream: enum_mbus_code lists every code of the
+table, MEDIA_BUS_FMT_SBGGR8_1X8 included, on a 4-lane board too, whose mode
+table has no RAW8 mode. It should list a code only when the lane
+configuration has a mode at that code's depth.
 
 Upstream-Status: Pending
 Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
@@ -337,15 +344,46 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  					     - mode->width;
  		__v4l2_ctrl_modify_range(ov8856->hblank, h_blank, h_blank, 1,
  					 h_blank);
-@@ -2274,6 +2411,11 @@
+@@ -2263,23 +2400,34 @@
+ 				  struct v4l2_subdev_frame_size_enum *fse)
+ {
+ 	struct ov8856 *ov8856 = to_ov8856(sd);
++	const struct ov8856_mode *mode;
++	unsigned int i, n = 0;
+ 	int index;
+ 
+-	if (fse->index >= ov8856->modes_size)
+-		return -EINVAL;
+-
+ 	for (index = 0; index < ARRAY_SIZE(ov8856_mbus_codes); ++index)
+ 		if (fse->code == ov8856_mbus_codes[index])
+ 			break;
  	if (index == ARRAY_SIZE(ov8856_mbus_codes))
  		return -EINVAL;
  
-+	/* ForgeFIRM: only report sizes this code's sample depth is read at. */
-+	if (ov8856_mbus_depths[index] !=
-+	    ov8856->priv_lane->supported_modes[fse->index].rgb_depth)
-+		return -EINVAL;
-+
- 	fse->min_width = ov8856->priv_lane->supported_modes[fse->index].width;
- 	fse->max_width = fse->min_width;
- 	fse->min_height = ov8856->priv_lane->supported_modes[fse->index].height;
+-	fse->min_width = ov8856->priv_lane->supported_modes[fse->index].width;
+-	fse->max_width = fse->min_width;
+-	fse->min_height = ov8856->priv_lane->supported_modes[fse->index].height;
+-	fse->max_height = fse->min_height;
++	/*
++	 * ForgeFIRM: fse->index counts only the sizes this code's sample depth
++	 * is read at, so every code enumerates its sizes from index 0.
++	 */
++	for (i = 0; i < ov8856->modes_size; i++) {
++		mode = &ov8856->priv_lane->supported_modes[i];
++		if (mode->rgb_depth != ov8856_mbus_depths[index])
++			continue;
++		if (n++ != fse->index)
++			continue;
++		fse->min_width = mode->width;
++		fse->max_width = fse->min_width;
++		fse->min_height = mode->height;
++		fse->max_height = fse->min_height;
++		return 0;
++	}
+ 
+-	return 0;
++	return -EINVAL;
+ }
+ 
+ static int ov8856_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)

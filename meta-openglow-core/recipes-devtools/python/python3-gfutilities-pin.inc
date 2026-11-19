@@ -1,3 +1,7 @@
+# Copyright 2026 514 LLC d/b/a OpenGlow
+# Written by Scott Wiederhold
+# SPDX-License-Identifier: MIT
+
 # python3-gfutilities pin. Bump deliberately, like the other project repos;
 # keep only SRCREV and PV here - the ForgeFIRM image manifest leaves
 # *-pin.inc out of the layer content hash because the component entry

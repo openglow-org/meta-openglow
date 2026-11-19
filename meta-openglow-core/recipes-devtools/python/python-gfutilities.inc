@@ -3,13 +3,11 @@ SUMMARY = "A small collection of utilities to aid in firmware development for th
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=4625c3414a4bdf4a9d0b1388ae1be565"
 
-BBCLASSEXTEND = "native nativesdk"
-
-# gfutilities 0.9.1 install_requires: requests, urllib3, websocket-client.
-# (0.9.1 replaced the old lomond websocket lib with websocket-client. gfutilities
-# eagerly imports its WSS service at package load, so anything importing it  - 
-# e.g. python3-gfhardware - fails with ModuleNotFoundError: 'websocket' unless
-# websocket-client is installed.)
+# gfutilities install_requires: requests, urllib3, websocket-client.
+# gfutilities imports its WSS service, which uses websocket-client, at
+# package load, so anything that imports it (python3-gfhardware among
+# them) fails with ModuleNotFoundError: 'websocket' unless websocket-client
+# is installed.
 RDEPENDS:${PN} += "\
     ${PYTHON_PN}-requests \
     ${PYTHON_PN}-urllib3 \

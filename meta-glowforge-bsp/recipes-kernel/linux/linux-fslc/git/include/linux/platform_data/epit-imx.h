@@ -29,28 +29,15 @@ struct epit *epit_get(struct device_node *np);
 /**
  * epit_init_freerunning() - initializes EPIT in "set and forget" mode
  * @epit:	pointer to epit object
- * @callback:	function to execute periodically
- * @cb_arg:	user-defined object passed when the callback is invoked
+ * @callback:	must be NULL: no interrupt handler is registered (the EPIT
+ *		paces an SDMA script, which clears the status register)
+ * @cb_arg:	unused
  *
  * The timer is started when epit_start() is called.
- * If callback is non-NULL, it will be executed (in interrupt context) when the
- * timer overflows.
  *
- * Return: 0 on success, nonzero otherwise
+ * Return: 0 on success, -EINVAL for a non-NULL callback
  */
 int epit_init_freerunning(struct epit *epit, epit_cb callback, void *cb_arg);
-
-/**
- * epit_init_oneshot() - initializes EPIT for retriggerable one-shot timeouts
- * @epit:	pointer to epit object
- * @callback:	function to execute periodically
- * @cb_arg:	user-defined object passed when the callback is invoked
- *
- * The timer is started when epit_start() is called, and the callback is
- * executed with the given argument (in interupt context) if the timeout is
- * reached.
- */
-int epit_init_oneshot(struct epit *epit, epit_cb callback, void *cb_arg);
 
 /**
  * epit_hz_to_divisor() - converts frequency in hertz to a clock divider value
@@ -100,34 +87,11 @@ void epit_set_divisor(struct epit *epit, u32 divisor);
 void epit_set_hz(struct epit *epit, u32 hz);
 
 /**
- * epit_count() - returns the EPIT's current count
- * @epit:	pointer to epit object
- *
- * Return: current value of the EPIT's counter
- */
-u32 epit_count(struct epit *epit);
-
-/**
- * epit_is_running() - returns whether or not an EPIT is running
- * @epit:	pointer to epit object
- *
- * Return: 1 if timer is running, 0 otherwise
- */
-int epit_is_running(struct epit *epit);
-
-/**
- * epit_irq() - returns the EPIT's IRQ number
- * @epit:	pointer to epit object
- *
- * Return: the EPIT's IRQ number
- */
-int epit_irq(struct epit *epit);
-
-/**
  * epit_sdma_event() - returns the EPIT's SDMA event number
  * @epit:	pointer to epit object
  *
- * Return: the EPIT's SDMA event number
+ * Return: the EPIT's SDMA event number, or -1 when its device tree node
+ * names none
  */
 int epit_sdma_event(struct epit *epit);
 

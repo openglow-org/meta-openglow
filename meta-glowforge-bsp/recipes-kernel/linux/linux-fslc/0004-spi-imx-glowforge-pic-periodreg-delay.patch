@@ -14,10 +14,16 @@ restores it, sourced from spi_transfer.word_delay (the field the SPI core
 defines for an inter-word delay, which the PIC driver sets; the core's own
 spi_transfer.delay keeps its meaning, the gap after the transfer), and forces
 fixed per-word bursts when a delay is requested so the wait-states land
-between words instead of inside a combined dynamic burst.
+between words instead of inside a combined dynamic burst. The delay is a
+minimum, so it is rounded up to whole SPI clocks, and a delay longer than
+the register's 15-bit field is clamped to the field's maximum.
 
 Scoped to MACHINE=glowforge via the linux-fslc bbappend; only ecspi2 (the PIC)
 is used on this board, so the global driver behavior change is inert elsewhere.
+
+At the next kernel bump, check whether mainline spi-imx programs the ECSPI
+word delay from spi_transfer.word_delay itself; if it does so equivalently,
+it replaces this patch.
 
 Upstream-Status: Inappropriate [embedded specific]
 Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
@@ -48,12 +54,12 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 + * Glowforge sensor PIC settling time between words.
 + */
 +#define MX51_ECSPI_PERIOD	0x1c
-+#define MX51_ECSPI_PERIOD_SAMPLE_PERIOD(p)	((p) & 0x7fff)
++#define MX51_ECSPI_PERIOD_SAMPLE_PERIOD_MAX	0x7fff
 +
  #define MX51_ECSPI_TESTREG	0x20
  #define MX51_ECSPI_TESTREG_LBC	BIT(31)
  
-@@ -670,6 +685,22 @@
+@@ -670,6 +685,24 @@
  	ctrl |= mx51_ecspi_clkdiv(spi_imx, spi_imx->spi_bus_clk, &clk);
  	spi_imx->spi_bus_clk = clk;
  
@@ -61,22 +67,24 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 +	 * ForgeFIRM: program inter-word wait-states from the delay requested by
 +	 * the current transfer (forward-port of the factory 4.14 "Add delay to
 +	 * SPI" patch needed by the sensor PIC). period is in SPI-clock cycles;
-+	 * 0 disables it. Computed clk/1000 first to avoid 32-bit overflow.
++	 * 0 disables it. The delay is a minimum settling time, so the cycle
++	 * count is rounded up (in 64 bits) and a delay longer than the
++	 * 15-bit field holds is clamped to the field's maximum.
 +	 */
 +	{
 +		u32 period = 0;
 +
 +		if (spi_imx->word_delay_us)
-+			period = MX51_ECSPI_PERIOD_SAMPLE_PERIOD(
-+				(spi_imx->spi_bus_clk / 1000) *
-+				spi_imx->word_delay_us / 1000);
++			period = min_t(u64, MX51_ECSPI_PERIOD_SAMPLE_PERIOD_MAX,
++				DIV_ROUND_UP_ULL((u64)spi_imx->spi_bus_clk *
++					spi_imx->word_delay_us, 1000000));
 +		writel(period, spi_imx->base + MX51_ECSPI_PERIOD);
 +	}
 +
  	mx51_configure_cpha(spi_imx, spi);
  
  	/*
-@@ -1262,12 +1293,30 @@
+@@ -1262,12 +1295,30 @@
  	spi_imx->count = t->len;
  
  	/*

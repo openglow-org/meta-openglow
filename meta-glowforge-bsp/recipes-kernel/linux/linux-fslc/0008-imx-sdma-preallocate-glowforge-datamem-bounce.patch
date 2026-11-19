@@ -19,8 +19,8 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 
 --- a/drivers/dma/imx-sdma.c
 +++ b/drivers/dma/imx-sdma.c
-@@ -2471,6 +2471,41 @@ static struct platform_driver sdma_driver = {
-  * and sdma_load_script are un-static'd above; their EXPORT_SYMBOL()s are here.
+@@ -2498,6 +2498,41 @@ static struct platform_driver sdma_driver = {
+  * above; their EXPORT_SYMBOL()s are here.
   * ==========================================================================*/
  
 +/* Pull in the consumer contract header so the compiler cross-checks every
@@ -58,10 +58,10 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 +	return sdma_gf_bounce_virt ? 0 : -ENOMEM;
 +}
 +
- u32 sdma_channel_context_base(int ch)
+ static u32 sdma_channel_context_base(int ch)
  {
  	return 2048 + (sizeof(struct sdma_context_data) / 4) * ch;
-@@ -2479,6 +2514,10 @@ EXPORT_SYMBOL(sdma_channel_context_base);
+@@ -2505,6 +2540,10 @@ static u32 sdma_channel_context_base(int ch)
  
  struct sdma_engine *sdma_engine_get(void)
  {
@@ -72,7 +72,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	return sdma_singleton;
  }
  EXPORT_SYMBOL(sdma_engine_get);
-@@ -2494,37 +2533,29 @@ EXPORT_SYMBOL(sdma_get_channel);
+@@ -2540,37 +2579,29 @@ EXPORT_SYMBOL(sdma_put_channel);
  int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 address)
  {
  	struct sdma_buffer_descriptor *bd0 = sdma->bd0;
@@ -119,7 +119,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  
  	return ret;
  }
-@@ -2533,37 +2564,31 @@ EXPORT_SYMBOL(sdma_write_datamem);
+@@ -2579,37 +2610,31 @@ EXPORT_SYMBOL(sdma_write_datamem);
  int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 address)
  {
  	struct sdma_buffer_descriptor *bd0 = sdma->bd0;

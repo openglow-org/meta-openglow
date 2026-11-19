@@ -75,10 +75,10 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 +	return 0;
 +}
 +
- int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
+ static int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
  		u32 address)
  {
-@@ -791,6 +816,13 @@ int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
+@@ -791,6 +816,13 @@ static int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
 
  	spin_lock_irqsave(&sdma->channel_0_lock, flags);
 
@@ -92,7 +92,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	bd0->mode.command = C0_SETPM;
  	bd0->mode.status = BD_DONE | BD_WRAP | BD_EXTD;
  	bd0->mode.count = size / 2;
-@@ -1151,6 +1183,12 @@ static int sdma_load_context(struct sdma_channel *sdmac)
+@@ -1160,6 +1192,12 @@ static int sdma_load_context(struct sdma_channel *sdmac)
 
  	spin_lock_irqsave(&sdma->channel_0_lock, flags);
 
@@ -105,7 +105,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	memset(context, 0, sizeof(*context));
  	context->channel_state.pc = load_address;
 
-@@ -2512,6 +2550,34 @@ static int sdma_gf_bounce_get(struct sdma_engine *sdma, int size)
+@@ -2533,6 +2571,34 @@ static int sdma_gf_bounce_get(struct sdma_engine *sdma, int size)
  	return sdma_gf_bounce_virt ? 0 : -ENOMEM;
  }
 
@@ -137,10 +137,10 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 +	}
 +}
 +
- u32 sdma_channel_context_base(int ch)
+ static u32 sdma_channel_context_base(int ch)
  {
  	return 2048 + (sizeof(struct sdma_context_data) / 4) * ch;
-@@ -2566,10 +2632,18 @@ int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+@@ -2588,10 +2654,18 @@ int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
  		mutex_unlock(&sdma_gf_bounce_mutex);
  		return ret;
  	}
@@ -160,7 +160,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	bd0->mode.command = C0_SETDM;
  	bd0->mode.status = BD_DONE | BD_INTR | BD_WRAP | BD_EXTD;
  	bd0->mode.count = size / 4;
-@@ -2579,6 +2653,8 @@ int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+@@ -2601,6 +2675,8 @@ int sdma_write_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
  	ret = sdma_run_channel0(sdma);
 
  	spin_unlock_irqrestore(&sdma->channel_0_lock, flags);
@@ -169,7 +169,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	mutex_unlock(&sdma_gf_bounce_mutex);
 
  	return ret;
-@@ -2600,6 +2676,13 @@ int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+@@ -2622,6 +2698,13 @@ int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
 
  	spin_lock_irqsave(&sdma->channel_0_lock, flags);
 
@@ -183,7 +183,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	bd0->mode.command = C0_GETDM;
  	bd0->mode.status = BD_DONE | BD_INTR | BD_WRAP | BD_EXTD;
  	bd0->mode.count = size / 4;
-@@ -2612,6 +2695,8 @@ int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
+@@ -2634,6 +2717,8 @@ int sdma_fetch_datamem(struct sdma_engine *sdma, void *buf, int size, u32 addres
 
  	if (!ret)
  		memcpy(buf, sdma_gf_bounce_virt, size);

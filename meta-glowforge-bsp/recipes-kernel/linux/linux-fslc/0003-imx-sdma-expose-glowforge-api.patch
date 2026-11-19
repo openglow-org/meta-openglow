@@ -20,10 +20,19 @@ rather than rewritten, because glowforge.ko links against this API by name.
 Adapted for 6.12: the driver moved to virt-dma, so sdma_disable_channel()
 takes a dma_chan and the per-channel custom callback runs off a tasklet hung
 on struct sdma_channel; sdma_put_channel() is new here and has no counterpart
-in the Glowforge tree. The five functions this patch only un-statics
-(sdma_config_ownership, sdma_load_script, sdma_event_enable,
-sdma_event_disable, sdma_set_channel_priority) are upstream Freescale/
-Pengutronix code whose bodies are untouched.
+in the Glowforge tree. The three functions this patch un-statics
+(sdma_event_enable, sdma_event_disable, sdma_set_channel_priority) are
+upstream Freescale/Pengutronix code. Their bodies are untouched, except
+that the two event functions refuse an event the engine does not have:
+they are exported, and such an event writes past the CHNENBL array.
+
+The engine pointer sdma_engine_get() returns is set at the end of a
+successful probe and cleared at remove, so a probe that fails after
+devm has allocated the engine leaves no pointer to freed memory behind.
+The driver takes no bind or unbind through sysfs (suppress_bind_attrs):
+an unbind would free the engine under glowforge.ko, which holds it.
+sdma_get_channel() refuses channel 0, the driver's own bootload channel,
+which probe registers with no dmaengine channel.
 
 Upstream-Status: Inappropriate [embedded specific]
 Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
@@ -43,7 +52,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  
  #include <linux/init.h>
  #include <linux/iopoll.h>
-@@ -446,6 +446,8 @@
+@@ -446,6 +452,8 @@
  struct sdma_channel {
  	struct virt_dma_chan		vc;
  	struct sdma_desc		*desc;
@@ -52,7 +61,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	struct sdma_engine		*sdma;
  	unsigned int			channel;
  	enum dma_transfer_direction		direction;
-@@ -476,6 +478,7 @@
+@@ -476,6 +484,7 @@
  };
  
  #define IMX_DMA_SG_LOOP		BIT(0)
@@ -60,25 +69,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  
  #define MAX_DMA_CHANNELS 32
  #define MXC_SDMA_DEFAULT_PRIORITY 1
-@@ -696,7 +699,7 @@
- 	return chnenbl0 + event * 4;
- }
- 
--static int sdma_config_ownership(struct sdma_channel *sdmac,
-+int sdma_config_ownership(struct sdma_channel *sdmac,
- 		bool event_override, bool mcu_override, bool dsp_override)
- {
- 	struct sdma_engine *sdma = sdmac->sdma;
-@@ -767,7 +770,7 @@
- 	return ret;
- }
- 
--static int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
-+int sdma_load_script(struct sdma_engine *sdma, void *buf, int size,
- 		u32 address)
- {
- 	struct sdma_buffer_descriptor *bd0 = sdma->bd0;
-@@ -799,7 +802,7 @@
+@@ -799,13 +808,18 @@
  	return ret;
  }
  
@@ -87,7 +78,18 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  {
  	struct sdma_engine *sdma = sdmac->sdma;
  	int channel = sdmac->channel;
-@@ -819,7 +822,7 @@
+ 	unsigned long val;
+ 	u32 chnenbl = chnenbl_ofs(sdma, event);
+ 
++	/* ForgeFIRM: exported, so an event the engine does not have is
++	 * refused here rather than written past the CHNENBL array. */
++	if (WARN_ON_ONCE(event >= sdma->drvdata->num_events))
++		return;
++
+ 	val = readl_relaxed(sdma->regs + chnenbl);
+ 	__set_bit(channel, &val);
+ 	writel_relaxed(val, sdma->regs + chnenbl);
+@@ -819,13 +833,17 @@
  	}
  }
  
@@ -96,7 +98,17 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  {
  	struct sdma_engine *sdma = sdmac->sdma;
  	int channel = sdmac->channel;
-@@ -942,6 +945,8 @@
+ 	u32 chnenbl = chnenbl_ofs(sdma, event);
+ 	unsigned long val;
+ 
++	/* ForgeFIRM: as in sdma_event_enable(). */
++	if (WARN_ON_ONCE(event >= sdma->drvdata->num_events))
++		return;
++
+ 	val = readl_relaxed(sdma->regs + chnenbl);
+ 	__clear_bit(channel, &val);
+ 	writel_relaxed(val, sdma->regs + chnenbl);
+@@ -942,6 +960,8 @@
  		sdmac->status = DMA_COMPLETE;
  }
  
@@ -105,7 +117,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  static irqreturn_t sdma_int_handler(int irq, void *dev_id)
  {
  	struct sdma_engine *sdma = dev_id;
-@@ -959,7 +964,9 @@
+@@ -959,7 +979,9 @@
  
  		spin_lock(&sdmac->vc.lock);
  		desc = sdmac->desc;
@@ -116,7 +128,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  			if (sdmac->flags & IMX_DMA_SG_LOOP) {
  				if (sdmac->peripheral_type != IMX_DMATYPE_HDMI)
  					sdma_update_channel_loop(sdmac);
-@@ -1365,7 +1372,7 @@
+@@ -1365,7 +1387,7 @@
  	return 0;
  }
  
@@ -125,15 +137,43 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  				     unsigned int priority)
  {
  	struct sdma_engine *sdma = sdmac->sdma;
-@@ -2363,6 +2370,7 @@
- 	dma_set_max_seg_size(sdma->dma_device.dev, SDMA_BD_MAX_CNT);
+@@ -2401,6 +2423,11 @@
+ 			dev_warn(&pdev->dev, "failed to get firmware from device tree\n");
+ 	}
  
- 	platform_set_drvdata(pdev, sdma);
++	/* ForgeFIRM: published once nothing above can fail, so a failed
++	 * probe (which frees sdma) never leaves sdma_engine_get() a
++	 * pointer to it. */
 +	sdma_singleton = sdma;
++
+ 	return 0;
  
- 	ret = dma_async_device_register(&sdma->dma_device);
- 	if (ret) {
-@@ -2444,6 +2452,274 @@
+ err_register:
+@@ -2419,6 +2446,8 @@
+ 	struct sdma_engine *sdma = platform_get_drvdata(pdev);
+ 	int i;
+ 
++	/* ForgeFIRM: the engine goes with the driver. */
++	sdma_singleton = NULL;
+ 	devm_free_irq(&pdev->dev, sdma->irq, sdma);
+ 	dma_async_device_unregister(&sdma->dma_device);
+ 	kfree(sdma->script_addrs);
+@@ -2435,15 +2464,288 @@
+ 	platform_set_drvdata(pdev, NULL);
+ }
+ 
++/*
++ * No unbind through sysfs: glowforge.ko holds the engine that
++ * sdma_engine_get() returns, and an unbind would free it under the
++ * module.
++ */
+ static struct platform_driver sdma_driver = {
+ 	.driver		= {
+ 		.name	= "imx-sdma",
+ 		.of_match_table = sdma_dt_ids,
++		.suppress_bind_attrs = true,
+ 	},
+ 	.remove_new	= sdma_remove,
  	.probe		= sdma_probe,
  };
  
@@ -152,15 +192,14 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 + *   - no tiny-datamem optimization (always allocate);
 + *   - dma_alloc_coherent() uses sdma->dev (a NULL device is rejected on 6.12);
 + *   - sdma_disable_channel() takes a struct dma_chan * (use &sdmac->vc.chan).
-+ * sdma_event_enable/_disable, sdma_set_channel_priority, sdma_config_ownership
-+ * and sdma_load_script are un-static'd above; their EXPORT_SYMBOL()s are here.
++ * sdma_event_enable/_disable and sdma_set_channel_priority are un-static'd
++ * above; their EXPORT_SYMBOL()s are here.
 + * ==========================================================================*/
 +
-+u32 sdma_channel_context_base(int ch)
++static u32 sdma_channel_context_base(int ch)
 +{
 +	return 2048 + (sizeof(struct sdma_context_data) / 4) * ch;
 +}
-+EXPORT_SYMBOL(sdma_channel_context_base);
 +
 +struct sdma_engine *sdma_engine_get(void)
 +{
@@ -174,12 +213,14 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 + * sdma_alloc_chan_resources() holds the engine's ipg/ahb clocks for it
 + * (probe leaves them disabled, and with the block gated every channel-0
 + * transfer, script load, context load and fetch, completes at once and
-+ * moves nothing). Released by sdma_put_channel(). */
++ * moves nothing). Released by sdma_put_channel(). Channel 0 is the
++ * driver's own bootload channel and has no dmaengine channel (probe
++ * registers channels 1 and up), so it is refused. */
 +struct sdma_channel *sdma_get_channel(struct sdma_engine *sdma, int channel)
 +{
 +	struct sdma_channel *sdmac;
 +
-+	if (channel < 0 || channel >= MAX_DMA_CHANNELS)
++	if (channel <= 0 || channel >= MAX_DMA_CHANNELS)
 +		return NULL;
 +	sdmac = &sdma->channel[channel];
 +	if (!dma_get_slave_channel(&sdmac->vc.chan))
@@ -367,7 +408,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 +	int ret, i;
 +	ssize_t outlen = 0;
 +
-+	context = kzalloc(context_size, GFP_ATOMIC);
++	context = kzalloc(context_size, GFP_KERNEL);
 +	if (!context)
 +		return -ENOMEM;
 +
@@ -401,8 +442,6 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 +EXPORT_SYMBOL(sdma_event_enable);
 +EXPORT_SYMBOL(sdma_event_disable);
 +EXPORT_SYMBOL(sdma_set_channel_priority);
-+EXPORT_SYMBOL(sdma_config_ownership);
-+EXPORT_SYMBOL(sdma_load_script);
 +
 +
  module_platform_driver(sdma_driver);

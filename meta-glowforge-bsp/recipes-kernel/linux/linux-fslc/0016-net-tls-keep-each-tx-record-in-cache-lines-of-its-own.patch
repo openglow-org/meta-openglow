@@ -23,8 +23,14 @@ which runs on the CPU, is byte exact over the same path.
 Start every TX record's encrypted buffer on a DMA cache line boundary,
 also for the second half of a split record, and move the frag past the
 line a record ends in when the record is closed, so that nothing else
-is placed in a line the device may still be writing. On a coherent
-system dma_get_cache_alignment() is 1 and nothing changes.
+is placed in a line the device can still be writing. The alignment is
+dma_get_cache_alignment(), which is the architecture's ARCH_DMA_MINALIGN
+whether or not the device snoops the caches (64 bytes on this SoC, 128 on
+arm64), so a coherent system aligns its records too, at a cost of up to
+that alignment less one byte a record; only an architecture with no
+ARCH_DMA_MINALIGN gets 1, and nothing changes there. This patch does not
+gate the alignment on the AEAD's device: a gate of that kind is what
+spares a coherent system the cost.
 
 Upstream-Status: Pending
 Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>

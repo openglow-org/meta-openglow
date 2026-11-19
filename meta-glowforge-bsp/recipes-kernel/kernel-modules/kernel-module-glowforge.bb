@@ -23,6 +23,12 @@ DEPENDS += "perl-native"
 # different kernel or compiler is not held to this project's toolchain.
 EXTRA_OEMAKE += "KCFLAGS=-Werror"
 
+# The version that names the module's source, the pin's PV and the first
+# 12 characters of its SRCREV, for the module's MODULE_VERSION: the
+# module's Makefile reads it as GF_MODULE_VERSION. A make variable on the
+# command line reaches the kbuild sub-make.
+EXTRA_OEMAKE += "GF_MODULE_VERSION=${PV}+g${@d.getVar('SRCREV')[:12]}"
+
 S = "${WORKDIR}/git"
 
 do_install() {

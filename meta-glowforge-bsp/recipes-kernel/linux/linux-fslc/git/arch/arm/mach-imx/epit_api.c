@@ -5,16 +5,17 @@
  * Written by Scott Wiederhold
  * Portions Copyright (C) 2015-2018 Glowforge, Inc. <opensource@glowforge.com>
  *
- * ForgeFIRM: forward-ported to linux-fslc 6.12. The only kernel-API change vs.
- * the factory 4.14 version is the platform_driver .remove callback, which now
- * returns void. The EPIT gate clocks are already provided by 6.12's clk-imx6q.c
- * and imx6qdl-clock.h, so no clock-tree changes are needed here.
+ * ForgeFIRM: forward-ported to linux-fslc 6.12, where the platform_driver
+ * .remove callback returns void. The API carries what glowforge.ko uses: it
+ * offers no interrupt callback and registers no interrupt handler, because
+ * the EPIT here paces an SDMA script. The EPIT gate clocks are already
+ * provided by 6.12's clk-imx6q.c and imx6qdl-clock.h, so no clock-tree
+ * changes are needed here.
  */
 
 #include <linux/platform_data/epit-imx.h>
 #include <linux/clk.h>
 #include <linux/device.h>
-#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/limits.h>
 #include <linux/module.h>
@@ -61,43 +62,18 @@ struct epit {
 	struct clk *clk;
 	unsigned long rate;
 	u32 base_phys;
-	int irq;
 	int sdma_event;
-	epit_cb callback;
-	void *cb_arg;
 };
 
-static irqreturn_t epit_irq_handler_freerunning(int irq, void *dev_id)
-{
-	struct epit *epit = dev_id;
-	/* clear previous interrupt status */
-	__raw_writel(EPITSR_OCIF, epit->base+EPITSR);
-	/* call the callback */
-	epit->callback(epit->cb_arg);
-	return IRQ_HANDLED;
-}
-
-static irqreturn_t epit_irq_handler_oneshot(int irq, void *dev_id)
-{
-	struct epit *epit = dev_id;
-	u32 val;
-
-	/* clear previous interrupt status */
-	__raw_writel(EPITSR_OCIF, epit->base+EPITSR);
-	/* stop counting */
-	val = __raw_readl(epit->base+EPITCR);
-	val &= ~EPITCR_EN;
-	__raw_writel(val, epit->base+EPITCR);
-	/* call the callback */
-	epit->callback(epit->cb_arg);
-	return IRQ_HANDLED;
-}
-
-static int epit_init(struct epit *epit, epit_cb callback,
-	void *cb_arg, irqreturn_t (*irq_handler)(int, void *))
+/* The EPIT paces an SDMA script, which clears the status register itself
+ * (epit_status_register_address()); no CPU interrupt handler is
+ * registered, so there is nothing for a caller to release. */
+int epit_init_freerunning(struct epit *epit, epit_cb callback, void *cb_arg)
 {
 	u32 val;
-	int ret = 0;
+
+	if (callback)
+		return -EINVAL;
 	/* zero out control register */
 	__raw_writel(0, epit->base+EPITCR);
 	/* clear previous interrupt status */
@@ -111,28 +87,9 @@ static int epit_init(struct epit *epit, epit_cb callback,
 	val = EPITCR_CLKSRC_REF_HIGH|EPITCR_WAITEN|EPITCR_RLD|EPITCR_OCIEN
 		|EPITCR_ENMOD;
 	__raw_writel(val, epit->base+EPITCR);
-	/* set up callback, register an IRQ handler if necessary */
-	epit->callback = callback;
-	epit->cb_arg = cb_arg;
-	if (callback) {
-		ret = request_irq(epit->irq, irq_handler,
-			IRQF_TIMER|IRQF_IRQPOLL, "epit", epit);
-		if (ret) { epit->callback = NULL; }
-	}
-	return ret;
-}
-
-int epit_init_freerunning(struct epit *epit, epit_cb callback, void *cb_arg)
-{
-	return epit_init(epit, callback, cb_arg, epit_irq_handler_freerunning);
+	return 0;
 }
 EXPORT_SYMBOL(epit_init_freerunning);
-
-int epit_init_oneshot(struct epit *epit, epit_cb callback, void *cb_arg)
-{
-	return epit_init(epit, callback, cb_arg, epit_irq_handler_oneshot);
-}
-EXPORT_SYMBOL(epit_init_oneshot);
 
 u32 epit_hz_to_divisor(struct epit *epit, u32 hz)
 {
@@ -191,24 +148,6 @@ void epit_set_hz(struct epit *epit, u32 hz)
 	epit_set_divisor(epit, epit_hz_to_divisor(epit, hz));
 }
 EXPORT_SYMBOL(epit_set_hz);
-
-u32 epit_count(struct epit *epit)
-{
-	return __raw_readl(epit->base+EPITCNR);
-}
-EXPORT_SYMBOL(epit_count);
-
-int epit_is_running(struct epit *epit)
-{
-	return (__raw_readl(epit->base+EPITCR) & EPITCR_EN) != 0;
-}
-EXPORT_SYMBOL(epit_is_running);
-
-int epit_irq(struct epit *epit)
-{
-	return epit->irq;
-}
-EXPORT_SYMBOL(epit_irq);
 
 int epit_sdma_event(struct epit *epit)
 {
@@ -269,12 +208,6 @@ static int epit_probe(struct platform_device *pdev)
 	}
 	epit->base_phys = pdev->resource->start;
 
-	/* get irq */
-	epit->irq = platform_get_irq(pdev, 0);
-	if (unlikely(epit->irq < 0)) {
-		return -EINVAL;
-	}
-
 	/* get clock */
 	epit->clk = of_clk_get(np, 0);
 	if (IS_ERR(epit->clk)) {
@@ -313,8 +246,8 @@ static int epit_probe(struct platform_device *pdev)
 	__raw_writel(EPITSR_OCIF, epit->base+EPITSR);
 
 	epit->rate = clk_get_rate(epit->clk);
-	dev_info(&pdev->dev, "irq=%d, rate=%ld, sdma_event=%d\n",
-		epit->irq, epit->rate, epit->sdma_event);
+	dev_info(&pdev->dev, "rate=%ld, sdma_event=%d\n",
+		epit->rate, epit->sdma_event);
 
 	/* Create SYSFS entry for debugging purposes */
 	if (device_create_file(&pdev->dev, &dev_attr_status))
@@ -328,9 +261,6 @@ static void epit_remove(struct platform_device *pdev)
 	/* all resources released by devm */
 	struct epit *epit = platform_get_drvdata(pdev);
 	epit_stop(epit);
-	if (epit->callback) {
-		free_irq(epit->irq, epit);
-	}
 	clk_disable_unprepare(epit->clk);
 }
 
@@ -340,11 +270,16 @@ static const struct of_device_id epit_dt_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, epit_dt_ids);
 
+/*
+ * No unbind through sysfs: glowforge.ko keeps the struct epit that
+ * epit_get() returns, and an unbind would free it under the module.
+ */
 static struct platform_driver epit_driver = {
 	.driver = {
 		.name = "epit",
 		.owner = THIS_MODULE,
-		.of_match_table = epit_dt_ids
+		.of_match_table = epit_dt_ids,
+		.suppress_bind_attrs = true
 	},
 	.probe = epit_probe,
 	.remove = epit_remove

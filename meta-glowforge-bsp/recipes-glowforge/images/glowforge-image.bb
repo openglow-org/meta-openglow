@@ -1,9 +1,18 @@
 DESCRIPTION = "OpenGlow image for Glowforge"
 
-LICENSE = "GPL-2.0-only"
+LICENSE = "MIT"
+
+# The base the ForgeFIRM images require (forgefirm-image.bb in
+# meta-forgefirm), not an image to build alone: the fstab this layer
+# installs mounts the root filesystem read-only, and the read-only-rootfs
+# image feature that matches it is the ForgeFIRM images'.
 
 inherit core-image
 
+# What the base installs, and nothing that no ForgeFIRM program uses. The
+# dev image adds the bench's tools (i2c-tools among them,
+# forgefirm-image-dev.bb). wlconf is the board's WL18xx configuration file
+# alone (wl18xx-conf.bin, wlconf_8.7.3.bb).
 IMAGE_INSTALL = " \
 	packagegroup-base \
 	packagegroup-core-boot \
@@ -12,13 +21,9 @@ IMAGE_INSTALL = " \
 	curl \
 	e2fsprogs \
 	e2fsprogs-resize2fs \
-	glibc-utils \
-	i2c-tools \
-	localedef \
 	nano \
 	ntp \
 	openssh \
-	openssh-sftp \
 	openssh-sftp-server \
 	procps \
 	python3 \
@@ -29,6 +34,11 @@ IMAGE_INSTALL = " \
 	wpa-supplicant \
 	wlconf \
 "
+
+# No D-Bus system bus. libdbus-1-3, which wpa-supplicant links for its D-Bus
+# control interface, recommends the dbus daemon; nothing here talks D-Bus,
+# and the ifupdown hook starts wpa_supplicant without -u.
+BAD_RECOMMENDATIONS += "dbus"
 
 # Deliberately NOT installed: the watchdog daemon. The hardware watchdog
 # is a boot/system watchdog (U-Boot arms it; the pinned imx2_wdt driver
