@@ -37,8 +37,10 @@ IMAGE_INSTALL = " \
 
 # No D-Bus system bus. libdbus-1-3, which wpa-supplicant links for its D-Bus
 # control interface, recommends the dbus daemon; nothing here talks D-Bus,
-# and the ifupdown hook starts wpa_supplicant without -u.
-BAD_RECOMMENDATIONS += "dbus"
+# and the ifupdown hook starts wpa_supplicant without -u. The daemon's
+# package is dbus-1 (it RPROVIDES dbus), and that is the name the
+# recommendation carries.
+BAD_RECOMMENDATIONS += "dbus dbus-1"
 
 # Deliberately NOT installed: the watchdog daemon. The hardware watchdog
 # is a boot/system watchdog (U-Boot arms it; the pinned imx2_wdt driver
