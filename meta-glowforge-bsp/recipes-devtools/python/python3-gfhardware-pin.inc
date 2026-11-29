@@ -8,9 +8,9 @@
 # already identifies the pinned source. The forgefirm-app recipes in
 # meta-forgefirm pin the same repository; move both together, SRCREV and
 # PV alike.
-SRCREV = "9e0cede8ac0b26bd5cad20c6485414acf68b4c58"
+SRCREV = "b66171a82625054bef927833742ae6005759868b"
 
 # Bump PV with every SRCREV move: the hash-derived package version is not
 # monotonic on its own and buildhistory QA fails the build when it sorts
 # backwards. PV is forgefirm-app's (forgefirm-app-pin.inc).
-PV = "0.1.35+git"
+PV = "0.1.36+git"
