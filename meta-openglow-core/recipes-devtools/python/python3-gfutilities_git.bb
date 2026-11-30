@@ -3,7 +3,7 @@ require python-gfutilities.inc
 
 # Fetched from the project's repository at the pinned revision, like the
 # other components, not from a PyPI release. Pin deliberately.
-SRC_URI = "git://github.com/openglow-org/Glowforge-Utilities.git;protocol=https;branch=next"
+SRC_URI = "git://github.com/openglow-org/Glowforge-Utilities.git;protocol=https;branch=master"
 # SRCREV and PV live in the pin file (ForgeFIRM image manifest: *-pin.inc is
 # left out of the layer content hash, the component entry identifies the
 # source).
