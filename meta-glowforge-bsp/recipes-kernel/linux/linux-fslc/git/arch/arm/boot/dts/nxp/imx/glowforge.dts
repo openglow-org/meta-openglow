@@ -10,8 +10,9 @@
  * EPIT and SDMA layer patches; the laser PWM carries the factory
  * fsl,extra-prescale (patch 0009). The cameras run on the mainline ov5648 /
  * ov8856 subdevs behind video-mux, imx6-mipi-csi2 and imx-media, in place of
- * the factory ov5648_mipi driver and mxc_v4l2 nodes. The factory
- * glowforge,imx-pwm-audio buzzer node is not part of ForgeFIRM.
+ * the factory ov5648_mipi driver and mxc_v4l2 nodes. The speaker (&pwm3 as
+ * glowforge,sound) binds to glowforge.ko too, fed from the PWM's own FIFO
+ * interrupt: it takes no timer and no SDMA channel.
  *
  * Copyright 2020-2026 514 LLC d/b/a OpenGlow
  * Written by Scott Wiederhold
@@ -790,6 +791,13 @@
 			>;
 		};
 
+		pinctrl_pwm3: glowforge_pwm3 {
+			fsl,pins = <
+				MX6QDL_PAD_SD4_DAT1__PWM3_OUT  0x1b0b8	/* AUDIO_OUT, strong drive */
+				MX6QDL_PAD_EIM_A24__GPIO5_IO04 WEAK_PULLUP	/* SPKR_EN */
+			>;
+		};
+
 		pinctrl_pwm4: glowforge_pwm4 {
 			fsl,pins = <
 				MX6QDL_PAD_SD4_DAT2__PWM4_OUT 0x1b0b8	/* FAN_PWM_EXHAUST, strong drive */
@@ -833,6 +841,20 @@
 	 * without changing the valid duty range. NOT audio-related: the factory
 	 * 4.14 tree carried this exact property on the laser PWM. */
 	fsl,extra-prescale = <13>;
+	status = "okay";
+};
+
+/*
+ * The speaker (glowforge,sound -> glowforge.ko): PWM3 as an 8-bit DAC into
+ * the board's amplifier, whose enable is SPKR_EN (high = on). The SoC
+ * node's register block, interrupt and clocks are the PWM's own; the
+ * compatible hands the block to glowforge.ko in place of pwm-imx27.
+ */
+&pwm3 {
+	compatible = "glowforge,sound";
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_pwm3>;
+	enable-gpios = <&gpio5 4 GPIO_ACTIVE_HIGH>;
 	status = "okay";
 };
 
