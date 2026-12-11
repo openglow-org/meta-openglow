@@ -1,0 +1,57 @@
+media: ov8856: add red and blue balance controls
+
+ForgeFIRM camera path. The sensor has a gain register per color channel
+(0x5019 red, 0x501b green, 0x501d blue; 0x0400 is 1x). Publish red and blue as
+V4L2_CID_RED_BALANCE and V4L2_CID_BLUE_BALANCE, 0-4095 with 1024 as 1x, the
+range and unit of the digital gain control, so a raw-Bayer consumer sets white
+balance in the sensor as it does on ov5648.
+
+On the bench reference with an OV8856 module in the lid camera's place, a
+white sheet under the lid lamp reads red 0.72 and blue 0.63 of green at 1x,
+and neutral within 1 percent at red 1490 and blue 1760.
+
+Upstream-Status: Pending
+Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
+
+--- a/drivers/media/i2c/ov8856.c
++++ b/drivers/media/i2c/ov8856.c
+@@ -2007,6 +2007,16 @@
+ 		ret = ov8856_update_digital_gain(ov8856, ctrl->val);
+ 		break;
+ 
++	case V4L2_CID_RED_BALANCE:
++		ret = ov8856_write_reg(ov8856, OV8856_REG_MWB_R_GAIN,
++				       OV8856_REG_VALUE_16BIT, ctrl->val);
++		break;
++
++	case V4L2_CID_BLUE_BALANCE:
++		ret = ov8856_write_reg(ov8856, OV8856_REG_MWB_B_GAIN,
++				       OV8856_REG_VALUE_16BIT, ctrl->val);
++		break;
++
+ 	case V4L2_CID_EXPOSURE:
+ 		/* 4 least significant bits of expsoure are fractional part */
+ 		ret = ov8856_write_reg(ov8856, OV8856_REG_EXPOSURE,
+@@ -2052,7 +2062,7 @@
+ 	int ret;
+ 
+ 	ctrl_hdlr = &ov8856->ctrl_handler;
+-	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 8);
++	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 10);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -2100,6 +2110,13 @@
+ 	v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
+ 			  OV8856_DGTL_GAIN_MIN, OV8856_DGTL_GAIN_MAX,
+ 			  OV8856_DGTL_GAIN_STEP, OV8856_DGTL_GAIN_DEFAULT);
++	/* ForgeFIRM: manual white balance, the red and blue gains, 1024 = 1x. */
++	v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops, V4L2_CID_RED_BALANCE,
++			  OV8856_DGTL_GAIN_MIN, OV8856_DGTL_GAIN_MAX,
++			  OV8856_DGTL_GAIN_STEP, OV8856_DGTL_GAIN_DEFAULT);
++	v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops, V4L2_CID_BLUE_BALANCE,
++			  OV8856_DGTL_GAIN_MIN, OV8856_DGTL_GAIN_MAX,
++			  OV8856_DGTL_GAIN_STEP, OV8856_DGTL_GAIN_DEFAULT);
+ 	exposure_max = ov8856->cur_mode->vts_def - OV8856_EXPOSURE_MAX_MARGIN;
+ 	ov8856->exposure = v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops,
+ 					     V4L2_CID_EXPOSURE,

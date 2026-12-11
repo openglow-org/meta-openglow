@@ -11,8 +11,11 @@ travel at half the rate: 3264x2448 fits in the 360 MHz link (720 Mbps/lane)
 the binned mode already uses. The sensor supports it - 0x3031 selects the
 sample depth - and the register lists for both resolutions are already here as
 the 4-lane modes. Converting one to two lanes needs 0x3018 and twice the HTS,
-because half the lanes carry half a line in the same time; nothing else in
-those lists depends on lane count or sample depth.
+because half the lanes carry half a line in the same time. The
+full-resolution mode also needs 0x0312=0x05 and 0x3106=0x15, as a pair:
+without them the rows of a frame smear, with 0x3106 alone a saturated channel
+wraps to black, and with 0x0312 alone no frame forms. The binned mode takes
+neither.
 
 Carry those deltas per mode in a second register list written straight after
 the mode list, add MEDIA_BUS_FMT_SBGGR8_1X8 with the BGGR Bayer offset the
@@ -28,12 +31,15 @@ At 180 Mpx/s the new modes run 15.0 fps and 30.9 fps.
 
 The values are the ones the factory Glowforge firmware programs on this
 hardware, which runs both resolutions over two lanes in RAW8 with the same
-0x3018/0x3031 and the same HTS/VTS pairs. It reaches them with a different PLL
-divider chain (0x0302=0x1e, 0x0303=0x03, 0x030f=0x07, 0x0312=0x05, and
-0x4837=0x58) that halves the link again to 180 MHz and the internal SCLK with
-it; that is a self-consistent alternative rather than a correction, and it is
-recorded here because it is the configuration to fall back to if the D-PHY
-does not lock at 720 Mbps/lane on real hardware.
+0x3018/0x3031, the same HTS/VTS pairs, and the same 0x0312/0x3106 at full
+resolution. It clocks them from a slower PLL configuration (0x0302=0x1e,
+0x0303=0x03, 0x030d=0x1e, 0x030f=0x07, 0x4800=0x24, 0x4837=0x58), which reads
+full resolution at 4.7 fps on the bench reference; that is a self-consistent
+alternative rather than a correction.
+
+Both modes stream on the bench reference with an OV8856 module in the lid
+camera's place: forgectrl reads 3264x2448 at 15.0 fps with no CSI-2 receiver
+errors.
 
 Open before this goes upstream: enum_mbus_code lists every code of the
 table, MEDIA_BUS_FMT_SBGGR8_1X8 included, on a 4-lane board too, whose mode
@@ -86,7 +92,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  };
  
  struct ov8856_mipi_data_rates {
-@@ -1408,9 +1428,44 @@
+@@ -1408,9 +1428,49 @@
  	{0x3813, 0x01},
  };
  
@@ -94,18 +100,23 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
 + * ForgeFIRM: the deltas that turn the stock 4-lane RAW10 3264x2448 and
 + * 1632x1224 register lists into 2-lane RAW8 modes. Halving the lane count
 + * halves the pixels a line can carry, so HTS doubles; 0x3031 selects 8-bit
-+ * readout, which halves it back. Everything else in those lists - crop,
-+ * binning, Bayer phase, analog trim - is lane- and depth-independent.
++ * readout, which halves it back. Crop, binning, Bayer phase and analog
++ * trim stay as those lists set them.
 + *
 + * The factory Glowforge firmware runs these two resolutions over two lanes
 + * in RAW8 with the same 0x3018/0x3031 and the same HTS/VTS pairs, which is
-+ * where the values come from.
++ * where the values come from. At full resolution it also sets 0x0312 and
++ * 0x3106, and the mode needs both: without them the rows of a frame
++ * smear, with 0x3106 alone a saturated channel wraps to black, and with
++ * 0x0312 alone no frame forms. The binned mode takes neither.
 + */
 +static const struct ov8856_reg lane_2_raw8_3264x2448_regs[] = {
 +	{0x3018, 0x32},		/* two data lanes */
 +	{0x3031, 0x08},		/* 8-bit output */
 +	{0x380c, 0x0f},		/* HTS 3872 */
 +	{0x380d, 0x20},
++	{0x0312, 0x05},		/* the factory's pair for this mode */
++	{0x3106, 0x15},
 +};
 +
 +static const struct ov8856_reg lane_2_raw8_1632x1224_regs[] = {
@@ -132,7 +143,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  };
  
  static const char * const ov8856_test_pattern_menu[] = {
-@@ -1429,6 +1484,11 @@
+@@ -1429,6 +1489,11 @@
  	[OV8856_MEDIA_BUS_FMT_SGRBG10_1X10] = {
  		.num_of_regs = ARRAY_SIZE(mipi_data_mbus_sgrbg10_1x10),
  		.regs = mipi_data_mbus_sgrbg10_1x10,
@@ -144,7 +155,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	}
  };
  
-@@ -1522,6 +1582,7 @@
+@@ -1522,6 +1587,7 @@
  		.link_freq_index = 0,
  		.data_lanes = 2,
  		.default_mbus_index = OV8856_MEDIA_BUS_FMT_SGRBG10_1X10,
@@ -152,7 +163,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	},
  	{
  		.width = 1640,
-@@ -1537,6 +1598,56 @@
+@@ -1537,6 +1603,56 @@
  		.link_freq_index = 1,
  		.data_lanes = 2,
  		.default_mbus_index = OV8856_MEDIA_BUS_FMT_SGRBG10_1X10,
@@ -209,7 +220,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	}}
  };
  
-@@ -1577,6 +1688,7 @@
+@@ -1577,6 +1693,7 @@
  			.link_freq_index = 0,
  			.data_lanes = 4,
  			.default_mbus_index = OV8856_MEDIA_BUS_FMT_SGRBG10_1X10,
@@ -217,7 +228,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  		},
  		{
  			.width = 1640,
-@@ -1592,6 +1704,7 @@
+@@ -1592,6 +1709,7 @@
  			.link_freq_index = 1,
  			.data_lanes = 4,
  			.default_mbus_index = OV8856_MEDIA_BUS_FMT_SGRBG10_1X10,
@@ -225,7 +236,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  		},
  		{
  			.width = 3264,
-@@ -1607,6 +1720,7 @@
+@@ -1607,6 +1725,7 @@
  			.link_freq_index = 0,
  			.data_lanes = 4,
  			.default_mbus_index = OV8856_MEDIA_BUS_FMT_SBGGR10_1X10,
@@ -233,7 +244,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  		},
  		{
  			.width = 1632,
-@@ -1622,6 +1736,7 @@
+@@ -1622,6 +1741,7 @@
  			.link_freq_index = 1,
  			.data_lanes = 4,
  			.default_mbus_index = OV8856_MEDIA_BUS_FMT_SBGGR10_1X10,
@@ -241,7 +252,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  		}}
  };
  
-@@ -1638,20 +1753,21 @@
+@@ -1638,20 +1758,21 @@
  	return count;
  }
  
@@ -267,7 +278,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  
  	do_div(ppl, OV8856_SCLK);
  
-@@ -1949,10 +2065,12 @@
+@@ -1949,10 +2070,12 @@
  				       V4L2_CID_PIXEL_RATE, 0,
  				       to_rate(ov8856->priv_lane->link_freq_menu_items,
  					       0,
@@ -282,7 +293,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	ov8856->vblank = v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops,
  			  V4L2_CID_VBLANK,
  			  ov8856->cur_mode->vts_min - ov8856->cur_mode->height,
-@@ -1962,7 +2080,8 @@
+@@ -1962,7 +2085,8 @@
  	h_blank = to_pixels_per_line(ov8856->priv_lane->link_freq_menu_items,
  				     ov8856->cur_mode->hts,
  				     ov8856->cur_mode->link_freq_index,
@@ -292,7 +303,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  				     ov8856->cur_mode->width;
  	ov8856->hblank = v4l2_ctrl_new_std(ctrl_hdlr, &ov8856_ctrl_ops,
  					   V4L2_CID_HBLANK, h_blank, h_blank, 1,
-@@ -2009,7 +2128,13 @@
+@@ -2009,7 +2133,13 @@
  	for (index = 0; index < ARRAY_SIZE(ov8856_mbus_codes); ++index)
  		if (ov8856_mbus_codes[index] == fmt->code)
  			break;
@@ -307,7 +318,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  		index = mode->default_mbus_index;
  	fmt->code = ov8856_mbus_codes[index];
  	ov8856->cur_mbus_index = index;
-@@ -2044,6 +2169,16 @@
+@@ -2044,6 +2174,16 @@
  		return ret;
  	}
  
@@ -324,7 +335,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  	/*
  	 * ForgeFIRM: retune both PLL multipliers for a 24 MHz xvclk. This runs
  	 * after the mode list because some mode lists carry their own PLL1
-@@ -2205,7 +2340,8 @@
+@@ -2205,7 +2345,8 @@
  		__v4l2_ctrl_s_ctrl_int64(ov8856->pixel_rate,
  					 to_rate(ov8856->priv_lane->link_freq_menu_items,
  						 mode->link_freq_index,
@@ -334,7 +345,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  
  		/* Update limits and set FPS to default */
  		vblank_def = mode->vts_def - mode->height;
-@@ -2217,7 +2353,8 @@
+@@ -2217,7 +2358,8 @@
  		h_blank = to_pixels_per_line(ov8856->priv_lane->link_freq_menu_items,
  					     mode->hts,
  					     mode->link_freq_index,
@@ -344,7 +355,7 @@ Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
  					     - mode->width;
  		__v4l2_ctrl_modify_range(ov8856->hblank, h_blank, h_blank, 1,
  					 h_blank);
-@@ -2263,23 +2400,34 @@
+@@ -2263,23 +2405,34 @@
  				  struct v4l2_subdev_frame_size_enum *fse)
  {
  	struct ov8856 *ov8856 = to_ov8856(sd);

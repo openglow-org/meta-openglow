@@ -492,8 +492,8 @@
 	status = "okay";
 
 	/* LID CAMERA: OV5648 (5 MP) or OV8856 (8 MP, "HD" units) -> video-mux in 0.
-	 * Dual compatible per the factory DTB: ov8856 is tried first and falls back
-	 * to ov5648 on I2C chip-id mismatch. */
+	 * Dual compatible per the factory DTB: each driver reads the chip ID at
+	 * probe, so the node binds the one whose sensor is fitted. */
 	ov5648_lid: camera@36 {
 		compatible = "ovti,ov8856", "ovti,ov5648";
 		reg = <0x36>;

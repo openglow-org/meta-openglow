@@ -1,0 +1,40 @@
+media: ov5648: identify the sensor at probe
+
+ForgeFIRM camera path. A camera node on this board lists two sensors
+("ovti,ov8856", "ovti,ov5648") because a machine carries either, and the
+driver core offers the node to each matching driver until one probe succeeds.
+Probe powers the sensor, reads the chip ID, and returns -ENODEV on a mismatch,
+which leaves the node to the driver whose chip answers. ov8856 identifies its
+sensor in probe the same way.
+
+On the bench reference with an OV8856 module in the lid camera's place and the
+OV5648 in the head, the lid node binds ov8856 and the head node binds ov5648.
+
+Upstream-Status: Pending
+Signed-off-by: Scott Wiederhold <s.e.wiederhold@gmail.com>
+
+--- a/drivers/media/i2c/ov5648.c
++++ b/drivers/media/i2c/ov5648.c
+@@ -2581,6 +2581,22 @@
+ 	if (ret)
+ 		goto error_ctrls;
+ 
++	/*
++	 * Identify the sensor before claiming the node: a node that lists
++	 * more than one compatible sensor is left to the driver whose chip
++	 * answers.
++	 */
++	ret = ov5648_sensor_power(sensor, true);
++	if (ret)
++		goto error_ctrls;
++
++	ret = ov5648_chip_id_check(sensor);
++	ov5648_sensor_power(sensor, false);
++	if (ret) {
++		ret = -ENODEV;
++		goto error_ctrls;
++	}
++
+ 	/* Runtime PM */
+ 
+ 	pm_runtime_enable(sensor->dev);

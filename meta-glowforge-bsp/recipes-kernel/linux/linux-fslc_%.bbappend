@@ -31,7 +31,11 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 # caches, and a line shared with the next record would lose the
 # ciphertext's last bytes), and the SDMA driver holding channel 0 after a
 # timed-out transfer until it reads stopped (0017; the transfer is not
-# stopped and can still land, and the next one shares its descriptor).
+# stopped and can still land, and the next one shares its descriptor), and
+# two more camera changes: ov5648 identifying its sensor at probe (0018; a
+# camera node lists both sensors and binds the driver whose chip answers)
+# and the OV8856 red and blue balance controls (0019; white balance in the
+# sensor, as on ov5648).
 # The factory audio buzzer driver is not part of ForgeFIRM.
 SRC_URI:append:glowforge = " \
     file://glowforge.cfg \
@@ -53,6 +57,8 @@ SRC_URI:append:glowforge = " \
     file://0015-wlcore-nvs-is-optional-request-it-without-a-warning.patch \
     file://0016-net-tls-keep-each-tx-record-in-cache-lines-of-its-own.patch \
     file://0017-imx-sdma-hold-channel-0-after-a-timeout.patch \
+    file://0018-media-ov5648-identify-the-sensor-at-probe.patch \
+    file://0019-media-ov8856-red-and-blue-balance-controls.patch \
 "
 
 # Debug kernel (item: debug-kernel checks). The lock-correctness fragment
